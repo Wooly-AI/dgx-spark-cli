@@ -168,33 +168,73 @@ func (m *Monitor) WatchGPU(interval int) error {
 // FormatGPUStatus formats GPU information for display
 func FormatGPUStatus(gpus []types.GPUInfo) string {
 	var sb strings.Builder
+	const tableInnerWidth = 81
+	const processPIDColumnWidth = 6
+	const processMemoryColumnWidth = 10
 
-	sb.WriteString("┌─────────────────────────────────────────────────────────────────────┐\n")
-	sb.WriteString("│                         DGX GPU Status                              │\n")
-	sb.WriteString("├─────────────────────────────────────────────────────────────────────┤\n")
-
-	for _, gpu := range gpus {
-		sb.WriteString(fmt.Sprintf("│ GPU %d: %-55s │\n", gpu.ID, gpu.Name))
-		sb.WriteString(fmt.Sprintf("│   Memory: %s / %s (Util: %s)     Temp: %s       │\n",
-			gpu.MemoryUsed, gpu.MemoryTotal, gpu.Utilization, gpu.Temperature))
-
-		if len(gpu.Processes) > 0 {
-			sb.WriteString("│   Processes:                                                       │\n")
-			for _, proc := range gpu.Processes {
-				procName := proc.Name
-				if len(procName) > 30 {
-					procName = procName[:27] + "..."
-				}
-				sb.WriteString(fmt.Sprintf("│     - PID %-6d %-30s %10s │\n",
-					proc.PID, procName, proc.MemoryUsage))
-			}
+	formatRow := func(content string) string {
+		if len([]rune(content)) > tableInnerWidth {
+			content = truncateMiddle(content, tableInnerWidth)
 		}
-		sb.WriteString("├─────────────────────────────────────────────────────────────────────┤\n")
+		return fmt.Sprintf("│ %-*s │\n", tableInnerWidth, content)
 	}
 
-	sb.WriteString("└─────────────────────────────────────────────────────────────────────┘\n")
+	processPrefix := "     - PID "
+	processNameColumnWidth := tableInnerWidth - len([]rune(processPrefix)) - processPIDColumnWidth - 1 - processMemoryColumnWidth - 1
+	if processNameColumnWidth < 8 {
+		processNameColumnWidth = 8
+	}
+
+	borderLine := "┌" + strings.Repeat("─", tableInnerWidth+2) + "┐\n"
+	separatorLine := "├" + strings.Repeat("─", tableInnerWidth+2) + "┤\n"
+	bottomLine := "└" + strings.Repeat("─", tableInnerWidth+2) + "┘\n"
+
+	sb.WriteString(borderLine)
+	sb.WriteString(formatRow("DGX GPU Status"))
+	sb.WriteString(separatorLine)
+
+	for _, gpu := range gpus {
+		sb.WriteString(formatRow(fmt.Sprintf("GPU %d: %s", gpu.ID, gpu.Name)))
+		sb.WriteString(formatRow(fmt.Sprintf("  Memory: %s / %s (Util: %s)     Temp: %s",
+			gpu.MemoryUsed, gpu.MemoryTotal, gpu.Utilization, gpu.Temperature)))
+
+		if len(gpu.Processes) > 0 {
+			sb.WriteString(formatRow("  Processes:"))
+			for _, proc := range gpu.Processes {
+				procName := truncateMiddle(proc.Name, processNameColumnWidth)
+				processLine := fmt.Sprintf("%s%-*d %-*s %*s",
+					processPrefix,
+					processPIDColumnWidth, proc.PID,
+					processNameColumnWidth, procName,
+					processMemoryColumnWidth, proc.MemoryUsage)
+				sb.WriteString(formatRow(processLine))
+			}
+		}
+		sb.WriteString(separatorLine)
+	}
+
+	sb.WriteString(bottomLine)
 
 	return sb.String()
+}
+
+// truncateMiddle preserves the beginning and end with an ellipsis in the middle.
+func truncateMiddle(value string, maxWidth int) string {
+	runes := []rune(value)
+	if len(runes) <= maxWidth {
+		return value
+	}
+
+	if maxWidth <= 3 {
+		return string(runes[:maxWidth])
+	}
+
+	visibleChars := maxWidth - 3
+	// Bias toward the suffix so we preserve more of the process tail.
+	suffixLength := (visibleChars * 2) / 3
+	prefixLength := visibleChars - suffixLength
+
+	return string(runes[:prefixLength]) + "..." + string(runes[len(runes)-suffixLength:])
 }
 
 // ParseMemoryMiB extracts memory value in MiB from string like "1024 MiB"
